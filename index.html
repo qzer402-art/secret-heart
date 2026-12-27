@@ -21,10 +21,25 @@ canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 #snd{position:fixed;top:10px;right:10px;width:44px;height:44px;min-height:0;margin:0;padding:10px;background:none;border:0;color:#f6e9ec;pointer-events:none}
 #snd.on{opacity:.5;pointer-events:auto;animation:none}
 #snd svg{display:block;width:24px;height:24px}#cut,#snd[aria-pressed=true] #wave{display:none}#snd[aria-pressed=true] #cut{display:inline}
+.sendmode{height:auto;overflow:auto;cursor:auto}
+#send{max-width:520px;margin:0 auto;padding:28px 20px 40px;display:flex;flex-direction:column}#send[hidden]{display:none}
+#send h1{font-size:22px;line-height:1.25;margin:0 0 14px}#send label{margin:14px 0 6px;font-size:14px;color:#d9c2c8}
+#send input{width:100%;min-height:48px;padding:0 14px;font:inherit;color:#fff;background:#1a0b10;border:1px solid #5b2a38;border-radius:6px}
+#send input:focus-visible{outline:2px solid #ff5c80;outline-offset:1px}#send .note{margin:8px 0 6px;font-size:13px;color:#a98c93}
+#send button{opacity:1;align-self:stretch}#send button:disabled{opacity:.5}#sMsg{min-height:3em;margin:14px 0 0;font-size:15px}
 .gone{opacity:0!important;pointer-events:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
 <main id="intro"><p id="l1"></p><p id="l2"></p><p id="l3"></p><button id="open" type="button">Открыть сообщение</button><p id="hint">(лучше со звуком)</p></main>
+<form id="send" hidden autocomplete="off">
+<h1>Отправить сообщение с кнопкой</h1>
+<label for="sText">Текст</label><input id="sText" value="кое-что важное 🤍" maxlength="200">
+<label for="sBtn">Надпись на кнопке</label><input id="sBtn" value="открыть" maxlength="40">
+<label for="sTok">Токен бота</label><input id="sTok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="вставь из BotFather">
+<p class="note">BotFather → /mybots → @serdce_iz_slov_bot → API Token. Токен уходит только в Telegram и нигде не сохраняется.</p>
+<button id="sGo" type="submit">Выбрать чат</button>
+<p id="sMsg" role="status"></p>
+</form>
 <canvas id="c" role="img" aria-label="Сердце из слов «я тебя люблю» на разных языках"></canvas>
 <p id="end" aria-live="polite"></p>
 <button id="snd" type="button" aria-pressed="false" aria-label="Выключить звук и вибрацию"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z"/><path id="wave" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path id="cut" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
@@ -38,6 +53,7 @@ const WORDS = ['Дилечка','Я тебя люблю','I love you','Te amo','
 const $=i=>document.getElementById(i), cv=$('c'), g=cv.getContext('2d');
 const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let W,H,items=[],start=0,on=false;
+const SEND=/[?&]tgWebAppStartParam=send(&|$)/.test(location.search);
 const TRACE=3600, FILL=4200, SPAN=TRACE+FILL+600, BEAT=1300, THUMP=[110,400];
 
 // ===== ЗВУК И ВИБРАЦИЯ =====
@@ -171,21 +187,58 @@ function go(){
   const was=on;on=true;start=performance.now()+(was?0:500);layout();
   if(!was||still)requestAnimationFrame(draw);
 }
-addEventListener('click',()=>{if(!on||performance.now()-start>TRACE+FILL+1500)go()});
+addEventListener('click',()=>{if(SEND)return;if(!on||performance.now()-start>TRACE+FILL+1500)go()});
 $('snd').addEventListener('click',ev=>{ev.stopPropagation();quiet=!quiet;
   $('snd').setAttribute('aria-pressed',quiet);
   if(A.c)A.out.gain.setTargetAtTime(quiet?0:VOL,A.c.currentTime,.03);});
 document.addEventListener('visibilitychange',()=>{if(A.c)document.hidden?A.c.suspend():A.c.resume()});
 addEventListener('resize',()=>{if(on){layout();if(still)draw(0)}});
 (async()=>{
+  if(SEND)return;
   for(let i=0;i<3;i++){const el=$('l'+(i+1));
     if(still)el.textContent=LINES[i];
     else{for(const ch of LINES[i]){el.textContent+=ch;await new Promise(r=>setTimeout(r,32))}await new Promise(r=>setTimeout(r,250))}}
   $('open').classList.add('on');$('hint').classList.add('on');
 })();
+
+// ===== ЭКРАН ОТПРАВКИ (t.me/бот?startapp=send) =====
+if(SEND){
+  const BOT='serdce_iz_slov_bot', say=t=>{$('sMsg').textContent=t}, esc=t=>t.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  document.documentElement.classList.add('sendmode');document.body.classList.add('sendmode');
+  $('intro').hidden=true;$('intro').style.display='none';$('send').hidden=false;
+  const api=async(tok,m,d)=>(await fetch('https://api.telegram.org/bot'+tok+'/'+m,{method:'POST',body:new URLSearchParams(d||{})})).json();
+  const WHY={USER_DECLINED:'Отправка отменена. Можно попробовать ещё раз.',MESSAGE_EXPIRED:'Сообщение устарело. Нажми кнопку ещё раз.',UNSUPPORTED:'Этот Telegram не умеет так отправлять. Обнови приложение.'};
+  $('send').addEventListener('submit',async ev=>{
+    ev.preventDefault();
+    const tok=$('sTok').value.trim(), text=$('sText').value.trim(), btn=$('sBtn').value.trim();
+    if(!text||!btn)return say('Заполни текст и надпись на кнопке.');
+    if(!/^\d+:[\w-]+$/.test(tok))return say('Это не похоже на токен. Он выглядит как цифры, двоеточие и набор букв.');
+    $('sGo').disabled=true;say('Проверяю токен...');
+    try{
+      const me=await api(tok,'getMe');
+      if(!me.ok)return say('Telegram не принял токен. Скопируй его из BotFather ещё раз.');
+      if(me.result.username!==BOT)return say('Это токен другого бота: @'+me.result.username+'. Нужен @'+BOT+'.');
+      const w=window.Telegram&&Telegram.WebApp, u=w&&w.initDataUnsafe&&w.initDataUnsafe.user;
+      if(!u)return say('Открой этот экран внутри Telegram по ссылке t.me/'+BOT+'?startapp=send');
+      if(!w.isVersionAtLeast('8.0'))return say('Обнови Telegram: эта версия слишком старая для такой отправки.');
+      say('Готовлю сообщение...');
+      const r=await api(tok,'savePreparedInlineMessage',{user_id:u.id,allow_user_chats:true,result:JSON.stringify({
+        type:'article',id:'heart',title:'Секретное сообщение',
+        input_message_content:{message_text:'<i>'+esc(text)+'</i>',parse_mode:'HTML'},
+        reply_markup:{inline_keyboard:[[{text:btn,url:'https://t.me/'+BOT+'?startapp'}]]}})});
+      if(!r.ok)return say('Telegram ответил ошибкой: '+r.description+(/inline/i.test(r.description)?'. Включи в BotFather команду /setinline для этого бота.':''));
+      say('Выбери чат в открывшемся окне.');
+      w.shareMessage(r.result.id,ok=>{if(ok){say('Отправлено ❤');$('sTok').value=''}});
+    }catch(e){say('Не получилось связаться с Telegram. Проверь интернет и попробуй ещё раз.')}
+    finally{$('sGo').disabled=false}
+  });
+  window.onShareFail=e=>say(WHY[e&&e.error]||'Не отправилось: '+((e&&e.error)||'неизвестная ошибка'));
+}
 }
 </script><script>
-function tgReady(){try{const w=Telegram.WebApp;w.ready();w.expand();w.setHeaderColor('#050204');w.setBackgroundColor('#050204')}catch(e){}}
+function tgReady(){try{const w=Telegram.WebApp;w.ready();w.expand();w.setHeaderColor('#050204');w.setBackgroundColor('#050204');
+  if(w.initDataUnsafe&&w.initDataUnsafe.start_param==='send'&&!/tgWebAppStartParam=send/.test(location.search))location.search='?tgWebAppStartParam=send';
+  if(window.onShareFail)w.onEvent('shareMessageFailed',window.onShareFail);}catch(e){}}
 </script>
 <script async src="https://telegram.org/js/telegram-web-app.js" onload="tgReady()"></script>
 </body></html>
