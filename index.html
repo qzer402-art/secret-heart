@@ -17,12 +17,17 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 @keyframes glow{to{background:#e0184a;box-shadow:0 0 28px #e0184a88}}
 canvas{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 #end{position:fixed;left:16px;right:16px;bottom:9%;margin:0;text-align:center;font-size:20px;font-weight:700;opacity:0;transition:opacity 1.2s;pointer-events:none}
+#intro #hint{color:#a98c93;font-size:13px;opacity:0;transition:opacity .5s}#intro #hint.on{opacity:1}
+#snd{position:fixed;top:10px;right:10px;width:44px;height:44px;min-height:0;margin:0;padding:10px;background:none;border:0;color:#f6e9ec;pointer-events:none}
+#snd.on{opacity:.5;pointer-events:auto;animation:none}
+#snd svg{display:block;width:24px;height:24px}#cut,#snd[aria-pressed=true] #wave{display:none}#snd[aria-pressed=true] #cut{display:inline}
 .gone{opacity:0!important;pointer-events:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
-<main id="intro"><p id="l1"></p><p id="l2"></p><p id="l3"></p><button id="open" type="button">Открыть сообщение</button></main>
+<main id="intro"><p id="l1"></p><p id="l2"></p><p id="l3"></p><button id="open" type="button">Открыть сообщение</button><p id="hint">(лучше со звуком)</p></main>
 <canvas id="c" role="img" aria-label="Сердце из слов «я тебя люблю» на разных языках"></canvas>
 <p id="end" aria-live="polite"></p>
+<button id="snd" type="button" aria-pressed="false" aria-label="Выключить звук и вибрацию"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z"/><path id="wave" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path id="cut" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
 <script>
 {
 // ===== МЕНЯЙ ТЕКСТ ЗДЕСЬ =====
@@ -33,7 +38,79 @@ const WORDS = ['Дилечка','Я тебя люблю','I love you','Te amo','
 const $=i=>document.getElementById(i), cv=$('c'), g=cv.getContext('2d');
 const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
 let W,H,items=[],start=0,on=false;
-const TRACE=3600, FILL=4200;
+const TRACE=3600, FILL=4200, SPAN=TRACE+FILL+600, BEAT=1300, THUMP=[110,400];
+
+// ===== ЗВУК И ВИБРАЦИЯ =====
+const A={}, VOL=.9, CH=SPAN/4;
+const CHORDS=[
+  {pad:[57,64,72],arp:[69,72,76,79,81,84]},
+  {pad:[53,60,69],arp:[69,72,77,81,84,88]},
+  {pad:[55,64,72],arp:[72,76,79,84,88,91]},
+  {pad:[55,62,71],arp:[71,74,79,83,86,91]},
+  {pad:[48,60,64,67,74]}];
+const hz=m=>440*2**((m-69)/12);
+let quiet=false, notes=0;
+function rig(c){
+  A.c=c;
+  const out=A.out=c.createGain(), lim=c.createDynamicsCompressor();
+  out.gain.value=quiet?0:VOL;lim.threshold.value=-9;lim.ratio.value=10;lim.attack.value=.003;lim.release.value=.18;
+  out.connect(lim);lim.connect(c.destination);
+  const lp=(f,to)=>{const b=c.createBiquadFilter();b.type='lowpass';b.frequency.value=f;b.connect(to);return b};
+  A.soft=lp(1400,out);
+  const sh=A.body=c.createWaveShaper(), curve=new Float32Array(257);
+  for(let i=0;i<257;i++)curve[i]=Math.tanh((i/128-1)*2.6);
+  const bg=c.createGain();bg.gain.value=.62;bg.connect(out);sh.curve=curve;sh.connect(lp(1300,bg));
+  const d=c.createDelay(1), fb=c.createGain(), dl=lp(2600,out);
+  d.delayTime.value=.27;fb.gain.value=.36;d.connect(dl);dl.connect(fb);fb.connect(d);A.echo=d;
+  const n=A.noise=c.createBuffer(1,Math.ceil(c.sampleRate*.12),c.sampleRate), x=n.getChannelData(0);
+  for(let i=0;i<x.length;i++)x[i]=Math.random()*2-1;
+}
+function tone(t,type,f,peak,att,len,to,f2){
+  const o=A.c.createOscillator(), v=A.c.createGain();
+  o.type=type;o.frequency.setValueAtTime(f,t);
+  if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+len*.45);
+  v.gain.setValueAtTime(.0001,t);v.gain.exponentialRampToValueAtTime(peak,t+att);
+  v.gain.exponentialRampToValueAtTime(.0001,t+att+len);
+  o.connect(v);v.connect(to);o.start(t);o.stop(t+att+len+.02);
+}
+function wordSound(t,e){
+  const m=CHORDS[Math.min(3,e/CH|0)].arp[[0,2,1,3,2,4,3,5][notes++%8]], v=.07+.05*Math.min(1,e/SPAN);
+  tone(t,'sine',hz(m),v,.004,.7,A.out);tone(t,'triangle',hz(m+12),v*.25,.003,.22,A.out);tone(t,'sine',hz(m),v*.45,.004,.5,A.echo);
+}
+function chordSound(t,i){CHORDS[i].pad.forEach(m=>tone(t,'triangle',hz(m),i<4?.045:.06,i<4?.6:.25,i<4?1.9:4.5,A.soft))}
+function beatSound(t,k){
+  const v=k?.62:1;
+  tone(t,'sine',k?135:115,.34*v,.006,.24,A.out,k?58:46);
+  tone(t,'triangle',k?330:290,.95*v,.004,.19,A.body,k?165:145);
+  const s=A.c.createBufferSource(), n=A.c.createGain();
+  s.buffer=A.noise;n.gain.setValueAtTime(.34*v,t);n.gain.exponentialRampToValueAtTime(.0001,t+.06);
+  s.connect(n);n.connect(A.soft);s.start(t);
+}
+function buzz(k){
+  if(quiet)return;
+  try{const w=window.Telegram&&Telegram.WebApp;
+    if(w&&w.platform!=='unknown'&&w.isVersionAtLeast('6.1'))w.HapticFeedback.impactOccurred(k?'medium':'heavy');
+    else if(navigator.vibrate)navigator.vibrate(k?35:60);
+  }catch(e){}
+}
+function wake(){
+  try{const C=window.AudioContext||window.webkitAudioContext;
+    if(!A.c&&C)rig(new C());
+    if(A.c)A.c.resume();}catch(e){}
+}
+let times=[], iw=0, tick=-1e9, chord=-1, sb=0, hb=0;
+const beatAt=n=>SPAN+(n>>1)*BEAT+THUMP[n&1];
+function cues(e){
+  const c=A.c, ok=c&&c.state==='running', lag=c?Math.min(200,((c.outputLatency||c.baseLatency||0)*1000)):0, a=e+lag;
+  let hit=false;
+  while(iw<times.length&&times[iw]<=a){if(a-times[iw]<150)hit=true;iw++}
+  if(hit&&a-tick>=(a<TRACE?135:95)){tick=a;if(ok)wordSound(c.currentTime,Math.max(0,a))}
+  const i=Math.floor(a/CH);
+  if(i>chord&&i>=0){if(i<5&&ok)chordSound(c.currentTime,i);chord=i}
+  while(beatAt(sb)<=a){if(ok&&a-beatAt(sb)<150)beatSound(c.currentTime,sb&1);sb++}
+  while(beatAt(hb)<=e){if(e-beatAt(hb)<150)buzz(hb&1);hb++}
+}
+// ===========================
 
 const pts=[];
 for(let i=0;i<400;i++){const t=i/400*Math.PI*2;
@@ -68,12 +145,14 @@ function layout(){
   }
   items.forEach((o,i)=>o.t=o.edge?o.a/(Math.PI*2)*TRACE:TRACE+(1-Math.min(1,o.r))*FILL*.8+(i*37%100)/100*FILL*.2);
   layout.cx=cx;layout.cy=cy;
+  times=items.map(o=>o.t).sort((a,b)=>a-b);iw=0;
 }
 function draw(now){
   if(!on)return;
-  const e=still?1e6:now-start, full=TRACE+FILL+600;
+  const e=still?1e6:now-start, full=SPAN;
+  if(!still)cues(e);
   g.clearRect(0,0,W,H);g.save();g.translate(layout.cx,layout.cy);
-  if(e>full&&!still){const p=((e-full)%1300)/1300;
+  if(e>full&&!still){const p=((e-full)%BEAT)/BEAT;
     const b=Math.exp(-(((p-.12)/.06)**2))+.6*Math.exp(-(((p-.34)/.07)**2));g.scale(1+.035*b,1+.035*b);}
   g.textAlign='center';g.textBaseline='middle';
   for(const o of items){const q=e-o.t;if(q<0)continue;
@@ -86,18 +165,23 @@ function draw(now){
   if(!still)requestAnimationFrame(draw);
 }
 function go(){
+  wake();notes=0;tick=-1e9;chord=-1;sb=hb=0;$('snd').classList.add('on');
   $('intro').classList.add('gone');$('open').disabled=true;
   $('end').textContent=FINAL;$('end').style.opacity=0;
   const was=on;on=true;start=performance.now()+(was?0:500);layout();
   if(!was||still)requestAnimationFrame(draw);
 }
 addEventListener('click',()=>{if(!on||performance.now()-start>TRACE+FILL+1500)go()});
+$('snd').addEventListener('click',ev=>{ev.stopPropagation();quiet=!quiet;
+  $('snd').setAttribute('aria-pressed',quiet);
+  if(A.c)A.out.gain.setTargetAtTime(quiet?0:VOL,A.c.currentTime,.03);});
+document.addEventListener('visibilitychange',()=>{if(A.c)document.hidden?A.c.suspend():A.c.resume()});
 addEventListener('resize',()=>{if(on){layout();if(still)draw(0)}});
 (async()=>{
   for(let i=0;i<3;i++){const el=$('l'+(i+1));
     if(still)el.textContent=LINES[i];
     else{for(const ch of LINES[i]){el.textContent+=ch;await new Promise(r=>setTimeout(r,32))}await new Promise(r=>setTimeout(r,250))}}
-  $('open').classList.add('on');
+  $('open').classList.add('on');$('hint').classList.add('on');
 })();
 }
 </script><script>
